@@ -58,7 +58,9 @@ class PipelineTests(unittest.TestCase):
         self.image(); run=self.root/'run'; write_json(run/'meta/classes.json',self.cfg)
         (run/'masks').mkdir(); Image.fromarray(np.zeros((29,37),np.uint8)).save(run/'masks/图 像.png')
         output=self.root/'panels'; compare(['--input',str(self.root/'images'),'--runs','UNet='+str(run),'--output',str(output),'--panel-size','128','--font-size','12'])
-        with Image.open(output/'图 像_comparison.png') as im: self.assertEqual(im.size,(256,160))
+        for name in ('original.png','model_UNet.png'):
+            with Image.open(output/'图 像'/name) as im: self.assertEqual(im.size,(37,29))
+        self.assertFalse((output/'图 像_comparison.png').exists())
         self.assertTrue((output/'legend.png').is_file())
     def test_compare_schema_mismatch(self):
         self.image()

@@ -49,8 +49,8 @@ class RiceSegPaletteTests(unittest.TestCase):
             save_image(root/'gt/a.png',indexed_image(mask,self.cfg));save_image(root/'run/masks/a.png',indexed_image(mask,self.cfg))
             (root/'run/meta').mkdir();(root/'run/meta/classes.json').write_text(json.dumps(self.cfg))
             compare(['--input',str(root/'images'),'--gt',str(root/'gt'),'--runs','Model='+str(root/'run'),'--output',str(root/'figures'),'--panel-size','128','--font-size','12'])
-            with Image.open(root/'figures/a_comparison.png') as im:
-                self.assertEqual(im.getpixel((128+64,32+64)),tuple(RGB[4]))
-                self.assertEqual(im.getpixel((256+64,32+64)),tuple(RGB[4]))
+            for name in ('gt.png','model_Model.png'):
+                with Image.open(root/'figures/a'/name) as im:
+                    self.assertEqual(im.getpixel((0,0)),tuple(RGB[4]))
 
 if __name__=='__main__': unittest.main()

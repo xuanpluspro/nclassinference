@@ -1,6 +1,6 @@
 # nclassinference
 
-用于 `xuanpluspro/nclassbenchmark` 已训练模型的独立语义分割推理与论文结果可视化。支持二分类和多分类，统一类别颜色、输入图片、结果目录和拼图方式，不包含训练代码。
+用于 `xuanpluspro/nclassbenchmark` 已训练模型的独立语义分割推理与论文结果可视化。支持二分类和多分类，统一类别颜色、输入图片、结果目录和出图方式，不包含训练代码。
 
 模型按 checkpoint 的 `config` 恢复，严格加载权重；不重新下载 ImageNet 预训练文件，不创建优化器。训练完成的权重放在 `weights/`，也可直接引用其他仓库的 `best.pth`。
 
@@ -14,7 +14,7 @@
 | UNet、DeepLabV3+ | MobileNetV2 |
 | SegFormer | MiT-B0、MiT-B2 |
 
-`plant-seg-lab` / `plant-seg-ablation` 的自定义结构不是 SMP 模型，不能仅改 `arch` 后加载。本仓库提供 `import_masks.py`，可以把它们输出的预测掩膜接入同一套拼图，见下文。这里不声称已实现这些自定义模型的独立权重加载器。
+`plant-seg-lab` / `plant-seg-ablation` 的自定义结构不是 SMP 模型，不能仅改 `arch` 后加载。本仓库提供 `import_masks.py`，可以把它们输出的预测掩膜接入同一套对比图，见下文。这里不声称已实现这些自定义模型的独立权重加载器。
 
 ## 安装（GPUFree）
 
@@ -187,14 +187,14 @@ python compare.py \
   --gt /path/to/SegmentationClass \
   --runs UNet=outputs/comparison/unet_resnet34 DeepLabV3Plus=outputs/comparison/deeplabv3plus_resnet34 SegFormer=outputs/comparison/segformer_b0 \
   --output outputs/figures \
-  --view color --panel-size 512 --columns 4
+  --view color
 ```
 
-每张图片生成一幅“Original、GT、各模型”的拼图，另存 `legend.png` 和 `comparison.json`。可省略 `--gt`，用 `--view overlay` 查看叠加效果；默认 PNG 便于论文排版，可改 `--format jpg` 节约空间。`--panel-size` 只影响展示大小，不改变保存的预测掩膜。类别颜色图采用最近邻显示缩放；原图保持宽高比，不拉伸。
+每张图片建立一个同名子目录，分别保存 `original.png`、可选的 `gt.png` 和各模型的 `model_<名称>.png`。输出根目录另存 `legend.png` 和 `comparison.json`。默认保留原尺寸，不在子图中写标题，便于手动排版。可省略 `--gt`，或用 `--view overlay` 导出叠加图。`--panel-size` 可选，用于限制子图最大边长；类别颜色图采用最近邻缩放。默认 PNG，可用 `--format jpg` 输出 JPEG。
 
-`--crop X Y W H` 对所有面板裁同一处原图区域，适合比较细叶、边缘等局部细节。`--max-images 5` 可先看少量图。中文标题可用 `--font /path/to/ChineseFont.ttf`，默认字体主要适合英文标签。标题过长会提示调整。
+`--crop X Y W H` 对所有面板裁同一处原图区域，适合比较细叶、边缘等局部细节。`--max-images 5` 可先看少量图。中文标题可用 `--font /path/to/ChineseFont.ttf`（用于独立图例）。
 
-拼图前检查类别名称、顺序、颜色以及掩膜尺寸；缺失预测会直接报错，不拿空白图代替。类别语义不同（如 GWFSS 的穗/茎/叶与 RiceSeg 的六类）不能直接拼成同一分类任务的比较。
+导出前检查类别名称、顺序、颜色以及掩膜尺寸；缺失预测会直接报错，不拿空白图代替。类别语义不同（如 GWFSS 的穗/茎/叶与 RiceSeg 的六类）不能直接拼成同一分类任务的比较。
 
 ## 接入自定义模型或消融结果
 

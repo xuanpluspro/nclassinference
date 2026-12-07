@@ -1,7 +1,6 @@
 """Aligned original/GT/model panels from indexed masks. No torch or GPU needed."""
 import argparse
 import json
-import math
 from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
@@ -16,8 +15,8 @@ def main(argv=None):
     p.add_argument('--gt',type=Path); p.add_argument('--split',type=Path)
     p.add_argument('--view',choices=['color','overlay'],default='color')
     p.add_argument('--alpha',type=float,default=.45)
-    p.add_argument('--panel-size',type=int,default=512)
-    p.add_argument('--columns',type=int,default=4)
+    p.add_argument('--panel-size',type=int,default=0,help='Optional maximum image side; 0 keeps native size')
+    p.add_argument('--columns',type=int,default=4,help=argparse.SUPPRESS)
     p.add_argument('--font',type=Path,help='TTF/OTF with Chinese glyphs if labels use Chinese')
     p.add_argument('--font-size',type=int,default=22)
     p.add_argument('--crop',type=int,nargs=4,metavar=('X','Y','W','H'))
@@ -25,14 +24,15 @@ def main(argv=None):
     p.add_argument('--max-images',type=int,default=0)
     p.add_argument('--overwrite',action='store_true')
     a=p.parse_args(argv)
-    if a.panel_size<64 or a.columns<1 or a.font_size<8 or a.max_images<0 or not 0<=a.alpha<=1: p.error('Invalid layout options')
+    if (a.panel_size!=0 and a.panel_size<64) or a.columns<1 or a.font_size<8 or a.max_images<0 or not 0<=a.alpha<=1: p.error('Invalid layout options')
     if a.crop and (min(a.crop[:2])<0 or min(a.crop[2:])<1): p.error('Invalid crop')
     root,entries=images(a.input,a.split); runs=[]; schema=None; seen=set()
     for item in a.runs:
         if '=' not in item: p.error('Expected Label=directory')
         label,path=item.split('=',1); path=Path(path).resolve()
-        if not label or label in seen: p.error('Unique nonempty labels required')
-        seen.add(label)
+        if not label.strip() or label.casefold() in seen or any(c in label for c in '/\\:*?"<>|') or any(ord(c)<32 for c in label):
+            p.error('Use unique, filename-safe model labels')
+        seen.add(label.casefold())
         cfg=validate_schema(json.loads((path/'meta/classes.json').read_text(encoding='utf-8')))
         signature={k:cfg[k] for k in ('num_classes','class_names','palette','background_index','ignore_index')}
         if schema is not None and schema!=signature: raise ValueError('Class IDs/names/palette differ between models')
@@ -69,23 +69,18 @@ def main(argv=None):
         def render(m): return colorize(m,schema['palette'],schema['ignore_index']) if a.view=='color' else overlay(original,m,schema,a.alpha)
         if a.gt: panels.append(('GT',render(read_mask(a.gt/(key+'.png'),original.size,schema))))
         for label,r in runs: panels.append((label,render(read_mask(r/'masks'/(key+'.png'),original.size,schema))))
-        ncols=min(a.columns,len(panels)); nrows=math.ceil(len(panels)/ncols)
-        header=a.font_size+20; cell=a.panel_size
-        canvas=Image.new('RGB',(ncols*cell,nrows*(cell+header)), 'white'); draw=ImageDraw.Draw(canvas)
+        directory=out/key
         for j,(label,im) in enumerate(panels):
             if a.crop:
                 x,y,w,h=a.crop
                 if x+w>im.width or y+h>im.height: raise ValueError(f'Crop exceeds image: {key}')
                 im=im.crop((x,y,x+w,y+h))
-            # Prediction colors are categorical; nearest display scaling avoids new class colors.
-            im=im.copy(); im.thumbnail((cell,cell),Image.Resampling.NEAREST if a.view=='color' and j else Image.Resampling.LANCZOS)
-            x=(j%ncols)*cell; y=(j//ncols)*(cell+header)
-            if draw.textbbox((0,0),label,font=font)[2] > cell-12: raise ValueError('Label too wide; shorten label or enlarge --panel-size')
-            draw.text((x+8,y+6),label,fill='black',font=font)
-            canvas.paste(im,(x+(cell-im.width)//2,y+header+(cell-im.height)//2))
-        target=out/(key+'_comparison.'+a.format)
-        save_image(target,canvas,'PNG' if a.format=='png' else 'JPEG',**({'quality':95} if a.format=='jpg' else {}))
-        print(f'[{i}/{len(chosen)}] {target}',flush=True)
+            if a.panel_size:
+                im.thumbnail((a.panel_size,a.panel_size),Image.Resampling.NEAREST if a.view=='color' and j else Image.Resampling.LANCZOS)
+            stem=('original' if j==0 else 'gt' if a.gt and j==1 else 'model_'+label)
+            target=directory/(stem+'.'+a.format)
+            save_image(target,im,'PNG' if a.format=='png' else 'JPEG',**({'quality':95} if a.format=='jpg' else {}))
+        print(f'[{i}/{len(chosen)}] {directory}',flush=True)
     # Standalone class legend, identical to every model and GT.
     legend=Image.new('RGB',(max(400,a.panel_size),len(schema['class_names'])*(a.font_size+16)), 'white'); d=ImageDraw.Draw(legend)
     for i,(name,color) in enumerate(zip(schema['class_names'],schema['palette'])):

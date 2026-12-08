@@ -214,6 +214,25 @@ python import_masks.py \
 
 公平展示时，请固定输入图片、类别含义、推理尺度、精度及后处理设置，并记录外部模型的设置。默认本仓库不做最大连通域、去小区域或形态学处理。训练集图片可用于展示，但不能替代独立测试集结果。
 
+### BiMSeg + SMP：两个仓库统一出图
+
+选同一批 512×512 测试图放进一个目录，让两边都用该目录。SMP 侧用 `--mode full`，不要加 `--amp`；BiMSeg 侧从 plant-seg-inference 执行：
+
+```bash
+python predict.py --weights /path/to/bimseg.pth --input /path/to/selected_images \
+  --output /path/to/bimseg_raw --mode full --no-amp --save-mask --no-largest-component
+```
+
+在 nclassinference 导入。该预设处理 `_mask.png` 后缀，以及二分类 0/255、多分类索引的差异：
+
+```bash
+python import_masks.py --input /path/to/selected_images --masks /path/to/bimseg_raw/masks \
+  --class-config outputs/comparison/unet_resnet34/meta/classes.json \
+  --source-format plant-seg-inference --output outputs/comparison/bimseg
+```
+
+在原来的 `compare.py --runs` 列表追加 `BiMSeg=outputs/comparison/bimseg`。GT 与预测共用配色，各子图独立保存。确保 BiMSeg 与对比模型使用相同类别编号及顺序；导入不重新映射多分类编号。用与 BiMSeg 权重结构匹配的 plant-seg-inference 版本。
+
 ## 来源与验证范围
 
 模型/预处理/配置依据：[nclassbenchmark](https://github.com/xuanpluspro/nclassbenchmark) 固定提交 `e9091677da7f5866566110c4dd29bcfd357f778c`。使用安装包 `segmentation-models-pytorch==0.5.0` 构建模型，没有复制其模型源码；相关依赖许可由原项目保留。模型清单沿用源仓库；RiceSeg/GWFSS 配置补入用户审计的本地调色板，GWFSS 类别编号依据上述发布说明，并兼容旧占位名称。

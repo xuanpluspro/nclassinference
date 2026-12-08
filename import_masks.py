@@ -15,11 +15,16 @@ def main():
     p.add_argument('--output',required=True,type=Path)
     p.add_argument('--suffix',default='',help='Mask stem suffix, e.g. _mask')
     p.add_argument('--binary-255',action='store_true',help='Explicitly convert binary 0/255 foreground encoding to 0/1')
+    p.add_argument('--source-format', choices=['generic', 'plant-seg-inference'], default='generic',
+                   help='Use plant-seg-inference filenames and mask encoding')
     p.add_argument('--split',type=Path)
     p.add_argument('--save-color',action=argparse.BooleanOptionalAction,default=False)
     p.add_argument('--save-overlay',action=argparse.BooleanOptionalAction,default=False)
     a=p.parse_args()
     cfg=validate_schema(json.loads(a.class_config.read_text(encoding='utf-8-sig')))
+    if a.source_format == 'plant-seg-inference':
+        a.suffix = '_mask'
+        a.binary_255 = cfg['num_classes'] == 2
     if a.binary_255 and cfg['num_classes']!=2: p.error('--binary-255 requires two classes')
     root,entries=images(a.input,a.split); out=a.output.resolve()
     for protected in (root,a.masks.resolve()):
@@ -38,7 +43,7 @@ def main():
         else: m=read_mask(source,rgb.size,cfg)
         save_prediction(out,key,m,rgb,cfg,a.save_color,a.save_overlay)
     write_json(out/'meta/classes.json',cfg)
-    write_json(out/'meta/import.json',dict(source=str(a.masks.resolve()),binary_255=a.binary_255,suffix=a.suffix,save_color=a.save_color,save_overlay=a.save_overlay,images=len(entries),note='External predictions; original inference settings must be documented separately'))
+    write_json(out/'meta/import.json',dict(source=str(a.masks.resolve()),source_format=a.source_format,binary_255=a.binary_255,suffix=a.suffix,save_color=a.save_color,save_overlay=a.save_overlay,images=len(entries),note='External predictions; original inference settings must be documented separately'))
     print(f'Imported {len(entries)} masks into {out}')
 
 if __name__=='__main__': main()

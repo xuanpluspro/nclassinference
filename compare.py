@@ -22,7 +22,7 @@ def foreground_iou(gt, pred, schema):
     return float(np.mean(scores)) if scores else 0.0
 
 
-def rank_samples(entries, gt_root, runs, schema):
+def rank_samples(entries, gt_root, runs, schema, bimseg_masks=None):
     ranked = []
     for key, path in entries.items():
         with Image.open(path) as image:
@@ -35,7 +35,22 @@ def rank_samples(entries, gt_root, runs, schema):
                   for label, root in runs}
         strongest = max(scores, key=scores.get)
         weakest = min(scores, key=scores.get)
-        ranked.append((scores[strongest]-scores[weakest], key, path, strongest, weakest, scores))
+        ours = None
+        gap = scores[strongest] - scores[weakest]
+        if bimseg_masks is not None:
+            source = bimseg_masks / (key + '_mask.png')
+            if schema['num_classes'] == 2:
+                with Image.open(source) as image:
+                    mask = np.asarray(image)
+                if mask.shape != gt.shape or not np.isin(mask, (0, 255)).all():
+                    raise ValueError(f'Expected matching binary BiMSeg mask (0/255): {source}')
+                bg = schema['background_index']
+                mask = np.where(mask == 255, 1 - bg, bg)
+            else:
+                mask = read_mask(source, size, schema)
+            ours = foreground_iou(gt, mask, schema)
+            gap = ours - scores[strongest]
+        ranked.append((gap, key, path, strongest, weakest, scores, ours))
     return sorted(ranked, key=lambda row: (-row[0], row[1]))
 
 
@@ -55,12 +70,14 @@ def main(argv=None):
     p.add_argument('--format',choices=['png','jpg'],default='png')
     p.add_argument('--max-images',type=int,default=0)
     p.add_argument('--rank-by-gap',action='store_true',help='Rank the full split by best minus worst foreground mIoU; requires GT and at least two runs')
+    p.add_argument('--bimseg-masks',type=Path,help='Read plant-seg-inference masks for ranking BiMSeg against the strongest baseline')
     p.add_argument('--min-gap',type=float,default=0.,help='Minimum foreground mIoU spread, in 0–1 units')
     p.add_argument('--overwrite',action='store_true')
     a=p.parse_args(argv)
     if (a.panel_size!=0 and a.panel_size<64) or a.columns<1 or a.font_size<8 or a.max_images<0 or not 0<=a.alpha<=1: p.error('Invalid layout options')
     if not 0 <= a.min_gap <= 1: p.error('--min-gap must be in [0,1]')
-    if a.rank_by_gap and (not a.gt or not a.split or len(a.runs)<2):
+    if a.bimseg_masks and not a.rank_by_gap: p.error('--bimseg-masks requires --rank-by-gap')
+    if a.rank_by_gap and (not a.gt or not a.split or (not a.bimseg_masks and len(a.runs)<2)):
         p.error('--rank-by-gap requires --gt, --split and at least two runs')
     if a.crop and (min(a.crop[:2])<0 or min(a.crop[2:])<1): p.error('Invalid crop')
     root,entries=images(a.input,a.split); runs=[]; schema=None; seen=set()
@@ -96,14 +113,14 @@ def main(argv=None):
             if not (r/'masks'/(key+'.png')).is_file(): raise FileNotFoundError(r/'masks'/(key+'.png'))
         if a.gt and not (a.gt/(key+'.png')).is_file(): raise FileNotFoundError(a.gt/(key+'.png'))
     if a.rank_by_gap:
-        ranked = rank_samples(entries, a.gt, runs, schema)
+        ranked = rank_samples(entries, a.gt, runs, schema, a.bimseg_masks)
         chosen = [(key, path) for gap,key,path,*_ in ranked if gap > 0 and gap >= a.min_gap][:a.max_images or None]
         out.mkdir(parents=True, exist_ok=True)
         with (out/'ranking.csv').open('w',encoding='utf-8-sig',newline='') as stream:
             writer = csv.writer(stream)
-            writer.writerow(['sample','gap','best_model','worst_model', *('miou_'+label for label,_ in runs)])
-            for gap,key,_,best,worst,scores in ranked:
-                writer.writerow([key,gap,best,worst,*(scores[label] for label,_ in runs)])
+            writer.writerow(['sample','gap','best_model','worst_model', *('miou_'+label for label,_ in runs), *(['miou_BiMSeg'] if a.bimseg_masks else [])])
+            for gap,key,_,best,worst,scores,ours in ranked:
+                writer.writerow([key,gap,best,worst,*(scores[label] for label,_ in runs), *([ours] if a.bimseg_masks else [])])
         (out/'selected.txt').write_text(''.join(key+'\n' for key,_ in chosen),encoding='utf-8')
         print(f'Ranked {len(ranked)} samples; selected {len(chosen)}',flush=True)
     if a.font: font=ImageFont.truetype(str(a.font),a.font_size)

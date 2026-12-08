@@ -214,3 +214,7 @@ python -m unittest discover -s tests -v
 ## 自动筛选差异明显的对比样本
 
 给原有 compare.py 命令加 `--rank-by-gap --min-gap 0.10 --max-images 8`，并提供测试清单 `--split`、原始索引 GT `--gt` 和至少两组 `--runs`。程序先扫描整个清单，再按每张图的最高减最低前景 mIoU 降序排列。差距至少 10 个百分点的图最多导出 8 张；两种结果相同的图不会入选。背景和 GT 忽略区不参与前景分数，未标注前景的样本跳过。根目录额外保存 ranking.csv 和 selected.txt，子图仍逐张独立保存。该功能不需要 BiMSeg，排名只用于定性展示，不代表统计显著性。
+
+### 优先展示 BiMSeg 优势
+
+在绘图命令追加 `--rank-by-gap --bimseg-masks /path/to/bimseg/masks --min-gap 0.10 --max-images 8`。按「BiMSeg 单图前景 mIoU − 该图最高的对比模型前景 mIoU」排名。直接读 plant-seg-inference 的 `*_mask.png`，二分类按 0/255 读取，多分类沿用类别索引。请用同一测试集，并关闭 BiMSeg 的最大连通域筛选。排名表含 BiMSeg 和各对比模型的分数。仍只导出对比模型、原图和 GT；按 selected.txt 从 plant-seg-inference 的输出取同名 BiMSeg 图，独立排版。无需导入 BiMSeg。

@@ -1,6 +1,6 @@
 # nclassinference
 
-用于 `xuanpluspro/nclassbenchmark` 已训练模型的独立语义分割推理与论文结果可视化。支持二分类和多分类，统一类别颜色、输入图片、结果目录和出图方式，不包含训练代码。
+用于 `xuanpluspro/nclassbenchmark` 训练的 SMP 对比模型推理与论文出图。支持二分类和多分类，按样本独立导出原图、GT 和各对比模型预测。
 
 模型按 checkpoint 的 `config` 恢复，严格加载权重；不重新下载 ImageNet 预训练文件，不创建优化器。训练完成的权重放在 `weights/`，也可直接引用其他仓库的 `best.pth`。
 
@@ -14,7 +14,7 @@
 | UNet、DeepLabV3+ | MobileNetV2 |
 | SegFormer | MiT-B0、MiT-B2 |
 
-`plant-seg-lab` / `plant-seg-ablation` 的自定义结构不是 SMP 模型，不能仅改 `arch` 后加载。本仓库提供 `import_masks.py`，可以把它们输出的预测掩膜接入同一套对比图，见下文。这里不声称已实现这些自定义模型的独立权重加载器。
+BiMSeg 使用独立的 [plant-seg-inference](https://github.com/xuanpluspro/plant-seg-inference) 推理和导出；两边的子图可直接用于手动排版。
 
 ## 安装（GPUFree）
 
@@ -32,7 +32,7 @@ uv pip install --python "$(command -v python)" Pillow -i https://mirror.sjtu.edu
 uv pip install --python "$(command -v python)" segmentation-models-pytorch==0.5.0 -i https://mirror.sjtu.edu.cn/pypi/web/simple
 ```
 
-如果原训练环境有版本记录，优先使用相同 torch、torchvision、SMP 版本。SMP 安装会解析其依赖，请先留意 uv 的变更清单。推理需要 CUDA；不会自动回退 CPU。拼图、导入掩膜及轻量测试不需要 CUDA，也不导入 torch。
+如果原训练环境有版本记录，优先使用相同 torch、torchvision、SMP 版本。SMP 安装会解析其依赖，请先留意 uv 的变更清单。推理需要 CUDA；不会自动回退 CPU。对比图导出及轻量测试不需要 CUDA，也不导入 torch。
 
 ## 先用一张图片检查
 
@@ -143,7 +143,7 @@ meta/run.json                权重哈希、推理配置、完成记录
 meta/console.log             日志
 ```
 
-默认只保存 `masks/` 中的 P 模式彩色索引掩膜，以及日志/配置/统计；不生成叠加图或重复的 RGB 彩色副本。掩膜打开即可显示调色板颜色，像素值仍保留类别编号。需要额外文件时加 `--save-color` 或 `--save-overlay`；导入外部掩膜的 `import_masks.py` 使用相同默认设置。论文拼图直接读取 `masks/`，无需这两种副本。图片名不带重复扩展名；子目录结构保留。相同路径主干的不同扩展名会报错，避免覆盖。
+默认只保存 `masks/` 中的 P 模式彩色索引掩膜，以及日志/配置/统计；不生成叠加图或重复的 RGB 彩色副本。掩膜打开即可显示调色板颜色，像素值仍保留类别编号。需要额外文件时加 `--save-color` 或 `--save-overlay`；导入外部掩膜的 `import_masks.py` 使用相同默认设置。论文出图直接读取 `masks/`，无需这两种副本。图片名不带重复扩展名；子目录结构保留。相同路径主干的不同扩展名会报错，避免覆盖。
 
 - `--resume`：核对权重 SHA256、配置和输入文件大小/修改时间，跳过输出完整的已完成图片。
 - `--overwrite`：重新计算并替换同名输出，重建本次统计；保留其他无关文件。替换不会进回收站。
@@ -196,29 +196,11 @@ python compare.py \
 
 导出前检查类别名称、顺序、颜色以及掩膜尺寸；缺失预测会直接报错，不拿空白图代替。类别语义不同（如 GWFSS 的穗/茎/叶与 RiceSeg 的六类）不能直接拼成同一分类任务的比较。
 
-## 接入自定义模型或消融结果
-
-先在对应训练/推理仓库恢复正确的模型结构并导出预测掩膜，然后：
-
-```bash
-python import_masks.py \
-  --input /path/to/JPEGImages \
-  --masks /path/to/ablation_predicted_masks \
-  --class-config outputs/comparison/unet_resnet34/meta/classes.json \
-  --output outputs/comparison/ablation_without_module
-```
-
-输出可直接加到 `compare.py --runs WithoutModule=outputs/comparison/ablation_without_module`。导入只规范文件和颜色，不重新运行模型，也不把一个模型的类别语义转换成另一种。
-
-`plant-seg-inference` 可通过 `--save-mask --no-largest-component` 导出未做最大连通域处理的预测。若其二分类掩膜是 0/255，导入时显式加 `--binary-255`；文件主干有 `_mask` 则再加 `--suffix _mask`，以实际文件名为准。多分类索引中的 255 通常代表 ignore，不得启用二分类转换。
-
-公平展示时，请固定输入图片、类别含义、推理尺度、精度及后处理设置，并记录外部模型的设置。默认本仓库不做最大连通域、去小区域或形态学处理。训练集图片可用于展示，但不能替代独立测试集结果。
-
 ## 来源与验证范围
 
 模型/预处理/配置依据：[nclassbenchmark](https://github.com/xuanpluspro/nclassbenchmark) 固定提交 `e9091677da7f5866566110c4dd29bcfd357f778c`。使用安装包 `segmentation-models-pytorch==0.5.0` 构建模型，没有复制其模型源码；相关依赖许可由原项目保留。模型清单沿用源仓库；RiceSeg/GWFSS 配置补入用户审计的本地调色板，GWFSS 类别编号依据上述发布说明，并兼容旧占位名称。
 
-29 项轻量测试覆盖文件名、索引掩膜、配色、GT 指标、切块覆盖、拼图和配置检查，包括 RiceSeg 六类 RGB、P 模式保存后编号不变，以及 GT/预测拼图颜色相同；另覆盖 GWFSS 名称兼容、编号不变与默认仅保存掩膜。未运行 CPU 训练，也未在本环境安装 torch 或进行真实 checkpoint/CUDA 推理；请先按上文跑一张图验证 GPU 环境与权重兼容性。
+29 项轻量测试覆盖文件名、索引掩膜、配色、GT 指标、切块覆盖、独立出图和配置检查，包括 RiceSeg 六类 RGB、P 模式保存后编号不变，以及 GT/预测导出颜色相同；另覆盖 GWFSS 名称兼容、编号不变与默认仅保存掩膜。未运行 CPU 训练，也未在本环境安装 torch 或进行真实 checkpoint/CUDA 推理；请先按上文跑一张图验证 GPU 环境与权重兼容性。
 
 ```bash
 python -m unittest discover -s tests -v

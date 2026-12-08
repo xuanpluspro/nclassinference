@@ -29,7 +29,7 @@ def main():
     p.add_argument('--output', required=True, type=Path)
     p.add_argument('--top', type=int, default=8)
     p.add_argument('--worst', type=int, default=3)
-    p.add_argument('--min-gap', type=float, default=.10)
+    p.add_argument('--min-gap', type=float, default=0.0)
     a = p.parse_args()
     if a.top < 1 or a.worst < 1 or not 0 <= a.min_gap <= 1:
         p.error('Invalid top, worst or min-gap')

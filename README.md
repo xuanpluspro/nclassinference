@@ -247,7 +247,7 @@ python compare.py --input "$DATA/JPEGImages" --split "$SPLIT" --gt "$DATA/Segmen
 ```bash
 python rank_paper_scores.py --bimseg ../plant-seg-inference/outputs/gwfss_bimseg_scores/meta/per_image.csv \
   --baselines UNet=outputs/gwfss_scores/unet_resnet34/per_image.csv SegFormer=outputs/gwfss_scores/segformer_b0/per_image.csv \
-  --output outputs/gwfss_selection --top 8 --worst 3 --min-gap 0.10
+  --output outputs/gwfss_selection --top 8 --worst 3
 ```
 
-按 BiMSeg 前景 mIoU 减去该图上最低分的至多三个对比模型的平均值排序。第二轮，BiMSeg 用 selected.txt；各对比模型用终端列明的 model_XX_selected.txt 分别跑 predict.py，空名单跳过。去掉 --metrics-only，换新输出目录，可加 --save-overlay。各模型依旧单独出图。优势样例用于定性展示，整体精度仍以完整测试集为准。
+按 BiMSeg 前景 mIoU 减去该图上最低分的至多三个对比模型的平均值排序。默认没有固定差值门槛，按正差值从大到小最多取 8 张；如需门槛，可加 --min-gap 0.02（2 个百分点）。第二轮，BiMSeg 用 selected.txt；各对比模型用终端列明的 model_XX_selected.txt 分别跑 predict.py，空名单跳过。去掉 --metrics-only，换新输出目录，可加 --save-overlay。各模型依旧单独出图。优势样例用于定性展示，整体精度仍以完整测试集为准。

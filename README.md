@@ -218,3 +218,24 @@ python -m unittest discover -s tests -v
 ### 优先展示 BiMSeg 优势
 
 在绘图命令追加 `--rank-by-gap --bimseg-masks /path/to/bimseg/masks --min-gap 0.10 --max-images 8`。按「BiMSeg 单图前景 mIoU − 该图最高的对比模型前景 mIoU」排名。直接读 plant-seg-inference 的 `*_mask.png`，二分类按 0/255 读取，多分类沿用类别索引。请用同一测试集，并关闭 BiMSeg 的最大连通域筛选。排名表含 BiMSeg 和各对比模型的分数。仍只导出对比模型、原图和 GT；按 selected.txt 从 plant-seg-inference 的输出取同名 BiMSeg 图，独立排版。无需导入 BiMSeg。
+
+## 双仓库论文出图（GWFSS 示例）
+
+两个仓库可放在服务器同一个父目录。原图、GT、测试清单只需放一份。以下命令里的数据、权重及输出路径按实际位置填写。
+
+先按 [plant-seg-inference](https://github.com/xuanpluspro/plant-seg-inference) 的 README 输出 BiMSeg 掩膜，再填写对比模型的实验 JSON，运行：
+
+```bash
+DATA=/path/to/GWFSSnclass
+SPLIT="$DATA/ImageSets/test.txt"
+python batch_predict.py --experiments experiments_inference.example.json \
+  --input "$DATA/JPEGImages" --split "$SPLIT" --mode full \
+  --dataset-config configs/gwfss.json --output outputs/gwfss_baselines
+
+python compare.py --input "$DATA/JPEGImages" --split "$SPLIT" --gt "$DATA/SegmentationClass" \
+  --runs UNet=outputs/gwfss_baselines/unet_resnet34 SegFormer=outputs/gwfss_baselines/segformer_b0 \
+  --bimseg-masks ../plant-seg-inference/outputs/gwfss_bimseg/masks \
+  --rank-by-gap --min-gap 0.10 --max-images 8 --output outputs/gwfss_paper
+```
+
+--split 和 --dataset-config 由批量入口传给 predict.py。将其余对比模型的输出都加到 --runs；已有预测可直接执行 compare.py。两边用同一批原图、整图 FP32、同一类别编号，不做额外连通域过滤。RiceSEG 要换用对应数据、权重、输出目录以及 configs/riceseg.json。BiMSeg 掩膜只用于排名，两个仓库仍各自保存独立子图。

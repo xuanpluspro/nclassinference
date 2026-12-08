@@ -210,3 +210,7 @@ python -m unittest discover -s tests -v
 ### 旧输出目录说明
 
 本次默认输出策略已变更，续跑签名也包含 `save_color`、`save_overlay` 和格式版本。旧结果请用新目录或 `--overwrite` 重跑，避免与旧续跑记录混用。`--overwrite` 不会删除已有 `colors/`、`overlays/` 中的旧文件；如果要整理它们，请自行确认后处理。本次修改不删除历史结果，也不改动训练仓库或数据集。
+
+## 自动筛选差异明显的对比样本
+
+给原有 compare.py 命令加 `--rank-by-gap --min-gap 0.10 --max-images 8`，并提供测试清单 `--split`、原始索引 GT `--gt` 和至少两组 `--runs`。程序先扫描整个清单，再按每张图的最高减最低前景 mIoU 降序排列。差距至少 10 个百分点的图最多导出 8 张；两种结果相同的图不会入选。背景和 GT 忽略区不参与前景分数，未标注前景的样本跳过。根目录额外保存 ranking.csv 和 selected.txt，子图仍逐张独立保存。该功能不需要 BiMSeg，排名只用于定性展示，不代表统计显著性。

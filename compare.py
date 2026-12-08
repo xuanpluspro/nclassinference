@@ -1,10 +1,42 @@
 """Aligned original/GT/model panels from indexed masks. No torch or GPU needed."""
 import argparse
+import csv
 import json
 from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 from common import images, read_mask, colorize, overlay, save_image, write_json, validate_schema
+
+
+def foreground_iou(gt, pred, schema):
+    valid = gt != schema['ignore_index']
+    scores = []
+    for k in range(schema['num_classes']):
+        if k == schema['background_index']:
+            continue
+        actual = (gt == k) & valid
+        predicted = (pred == k) & valid
+        union = np.count_nonzero(actual | predicted)
+        if union:
+            scores.append(np.count_nonzero(actual & predicted) / union)
+    return float(np.mean(scores)) if scores else 0.0
+
+
+def rank_samples(entries, gt_root, runs, schema):
+    ranked = []
+    for key, path in entries.items():
+        with Image.open(path) as image:
+            size = image.size
+        name = key + '.png'
+        gt = read_mask(gt_root/name, size, schema)
+        if not np.any((gt != schema['background_index']) & (gt != schema['ignore_index'])):
+            continue
+        scores = {label: foreground_iou(gt, read_mask(root/'masks'/name, size, schema), schema)
+                  for label, root in runs}
+        strongest = max(scores, key=scores.get)
+        weakest = min(scores, key=scores.get)
+        ranked.append((scores[strongest]-scores[weakest], key, path, strongest, weakest, scores))
+    return sorted(ranked, key=lambda row: (-row[0], row[1]))
 
 
 def main(argv=None):
@@ -22,9 +54,14 @@ def main(argv=None):
     p.add_argument('--crop',type=int,nargs=4,metavar=('X','Y','W','H'))
     p.add_argument('--format',choices=['png','jpg'],default='png')
     p.add_argument('--max-images',type=int,default=0)
+    p.add_argument('--rank-by-gap',action='store_true',help='Rank the full split by best minus worst foreground mIoU; requires GT and at least two runs')
+    p.add_argument('--min-gap',type=float,default=0.,help='Minimum foreground mIoU spread, in 0–1 units')
     p.add_argument('--overwrite',action='store_true')
     a=p.parse_args(argv)
     if (a.panel_size!=0 and a.panel_size<64) or a.columns<1 or a.font_size<8 or a.max_images<0 or not 0<=a.alpha<=1: p.error('Invalid layout options')
+    if not 0 <= a.min_gap <= 1: p.error('--min-gap must be in [0,1]')
+    if a.rank_by_gap and (not a.gt or not a.split or len(a.runs)<2):
+        p.error('--rank-by-gap requires --gt, --split and at least two runs')
     if a.crop and (min(a.crop[:2])<0 or min(a.crop[2:])<1): p.error('Invalid crop')
     root,entries=images(a.input,a.split); runs=[]; schema=None; seen=set()
     for item in a.runs:
@@ -58,6 +95,17 @@ def main(argv=None):
         for _,r in runs:
             if not (r/'masks'/(key+'.png')).is_file(): raise FileNotFoundError(r/'masks'/(key+'.png'))
         if a.gt and not (a.gt/(key+'.png')).is_file(): raise FileNotFoundError(a.gt/(key+'.png'))
+    if a.rank_by_gap:
+        ranked = rank_samples(entries, a.gt, runs, schema)
+        chosen = [(key, path) for gap,key,path,*_ in ranked if gap > 0 and gap >= a.min_gap][:a.max_images or None]
+        out.mkdir(parents=True, exist_ok=True)
+        with (out/'ranking.csv').open('w',encoding='utf-8-sig',newline='') as stream:
+            writer = csv.writer(stream)
+            writer.writerow(['sample','gap','best_model','worst_model', *('miou_'+label for label,_ in runs)])
+            for gap,key,_,best,worst,scores in ranked:
+                writer.writerow([key,gap,best,worst,*(scores[label] for label,_ in runs)])
+        (out/'selected.txt').write_text(''.join(key+'\n' for key,_ in chosen),encoding='utf-8')
+        print(f'Ranked {len(ranked)} samples; selected {len(chosen)}',flush=True)
     if a.font: font=ImageFont.truetype(str(a.font),a.font_size)
     else:
         try: font=ImageFont.truetype('DejaVuSans.ttf',a.font_size)

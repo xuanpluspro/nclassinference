@@ -19,6 +19,7 @@ def parse_args(argv=None):
     p.add_argument('--model-config', type=Path, help='Explicit config for metadata-free SMP weights')
     p.add_argument('--dataset-config', type=Path, help='Class-compatible visualization config, e.g. configs/riceseg.json')
     p.add_argument('--split', type=Path, help='One full extension-free image ID per line')
+    p.add_argument('--metrics-only', action='store_true', help='Write scores only, without any prediction images')
     p.add_argument('--gt', type=Path, help='Original-size indexed GT directory, same relative stem + .png')
     p.add_argument('--mode', choices=['resize','full','tile'], default='resize')
     p.add_argument('--size', type=int, help='Resize input side; default checkpoint training size, usually 512')
@@ -34,6 +35,7 @@ def parse_args(argv=None):
     p.add_argument('--trust-checkpoint', action='store_true')
     g=p.add_mutually_exclusive_group(); g.add_argument('--resume',action='store_true'); g.add_argument('--overwrite',action='store_true')
     a=p.parse_args(argv)
+    if a.metrics_only and (not a.gt or not a.split or a.save_color or a.save_overlay): p.error('Metrics-only requires --gt and --split and no image export flags')
     if a.max_images<0 or not 0<=a.alpha<=1 or not 1<=a.jpg_quality<=100: p.error('Invalid max-images/alpha/JPG quality')
     if a.size is not None and (a.size<32 or a.size%32): p.error('--size must be a multiple of 32')
     if a.tile_size<32 or a.tile_size%32 or not 0<=a.overlap<a.tile_size: p.error('Invalid tile-size/overlap')
@@ -91,6 +93,7 @@ def run(args):
                    tile_size=args.tile_size,overlap=args.overlap,amp=args.amp,alpha=args.alpha,jpg_quality=args.jpg_quality,
                    save_color=args.save_color,save_overlay=args.save_overlay,gt=str(args.gt.resolve()) if args.gt else None,
                    split_sha256=digest(args.split) if args.split else None,version=3)
+    if args.metrics_only: signature['metrics_only']=True
     state=dict(signature=signature,completed={})
     if args.resume:
         if not manifest_path.exists(): raise FileNotFoundError('No previous meta/run.json')
@@ -108,7 +111,7 @@ def run(args):
         for number,(key,path) in enumerate(selected,1):
             stat=path.stat(); stamp=dict(bytes=stat.st_size,mtime_ns=stat.st_mtime_ns)
             old=state['completed'].get(key)
-            products=prediction_products(key,args.save_color,args.save_overlay)
+            products=[] if args.metrics_only else prediction_products(key,args.save_color,args.save_overlay)
             gt_path=args.gt/(key+'.png') if args.gt else None
             gt_hash=digest(gt_path) if gt_path else None
             if old and old['input_stat']==stamp and old.get('gt_sha256')==gt_hash and all((out/p).is_file() for p in products):
@@ -118,7 +121,8 @@ def run(args):
             torch.cuda.reset_peak_memory_stats(device); torch.cuda.synchronize(device); start=time.perf_counter()
             mask=predict_image(model,image,cfg,args,torch)
             torch.cuda.synchronize(device); elapsed=time.perf_counter()-start; peak=torch.cuda.max_memory_allocated(device)/1024**3
-            save_prediction(out,key,mask,image,cfg,args.save_color,args.save_overlay,args.alpha,args.jpg_quality)
+            if not args.metrics_only:
+                save_prediction(out,key,mask,image,cfg,args.save_color,args.save_overlay,args.alpha,args.jpg_quality)
             row=dict(image=path.relative_to(root).as_posix(),width=image.width,height=image.height,seconds=elapsed,peak_gib=peak,
                      input_stat=stamp,gt_sha256=gt_hash,class_pixels=np.bincount(mask.ravel(),minlength=cfg['num_classes']).tolist())
             if target is not None: row['confusion']=confusion(mask,target,cfg['num_classes'],cfg['ignore_index']).tolist()
@@ -139,7 +143,11 @@ def write_summary(out,state,entries,cfg):
         row={k:info[k] for k in ('image','width','height','seconds','peak_gib')}
         for i,count in enumerate(info['class_pixels']): row[f'class_{i}_pixels']=count
         rows.append(row)
-        if 'confusion' in info: cm+=np.asarray(info['confusion'],dtype=np.int64)
+        if 'confusion' in info:
+            counts=np.asarray(info['confusion'],dtype=np.int64)
+            cm+=counts
+            row.update(sample=key, foreground_pixels=int(counts.sum()-counts[cfg['background_index']].sum()),
+                       miou_foreground=metrics(counts,cfg)['miou_foreground'])
     if rows:
         stream=io.StringIO(newline=''); writer=csv.DictWriter(stream,fieldnames=list(rows[0])); writer.writeheader(); writer.writerows(rows)
         atomic(out/'per_image.csv',lambda f:f.write(stream.getvalue().encode('utf-8-sig')))

@@ -239,3 +239,15 @@ python compare.py --input "$DATA/JPEGImages" --split "$SPLIT" --gt "$DATA/Segmen
 ```
 
 --split 和 --dataset-config 由批量入口传给 predict.py。将其余对比模型的输出都加到 --runs；已有预测可直接执行 compare.py。两边用同一批原图、整图 FP32、同一类别编号，不做额外连通域过滤。RiceSEG 要换用对应数据、权重、输出目录以及 configs/riceseg.json。BiMSeg 掩膜只用于排名，两个仓库仍各自保存独立子图。
+
+## 低磁盘用量：先评分再出图
+
+第一轮给批量推理加 `--metrics-only --gt "$DATA/SegmentationClass"`，使用同一测试清单、FP32 和整图模式。每个模型只保存指标及日志，无掩膜或叠图。用两个仓库的 CSV 筛图：
+
+```bash
+python rank_paper_scores.py --bimseg ../plant-seg-inference/outputs/gwfss_bimseg_scores/meta/per_image.csv \
+  --baselines UNet=outputs/gwfss_scores/unet_resnet34/per_image.csv SegFormer=outputs/gwfss_scores/segformer_b0/per_image.csv \
+  --output outputs/gwfss_selection --top 8 --worst 3 --min-gap 0.10
+```
+
+按 BiMSeg 前景 mIoU 减去该图上最低分的至多三个对比模型的平均值排序。第二轮，BiMSeg 用 selected.txt；各对比模型用终端列明的 model_XX_selected.txt 分别跑 predict.py，空名单跳过。去掉 --metrics-only，换新输出目录，可加 --save-overlay。各模型依旧单独出图。优势样例用于定性展示，整体精度仍以完整测试集为准。
